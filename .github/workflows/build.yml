@@ -1,0 +1,762 @@
+name: Build Voxel Break APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android tools
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Create Android project
+        run: |
+          mkdir -p assets src/game/voxelbreak classes dex
+
+          curl -fL --retry 3 \
+            https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js \
+            -o assets/three.min.js
+
+          cat > AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="game.voxelbreak"
+              android:versionCode="1"
+              android:versionName="0.1">
+
+              <uses-sdk
+                  android:minSdkVersion="26"
+                  android:targetSdkVersion="35"/>
+
+              <uses-feature
+                  android:glEsVersion="0x00020000"
+                  android:required="true"/>
+
+              <application
+                  android:label="Voxel Break"
+                  android:hardwareAccelerated="true"
+                  android:allowBackup="false"
+                  android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="sensorLandscape"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > src/game/voxelbreak/MainActivity.java <<'EOF'
+          package game.voxelbreak;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.webkit.WebView;
+          import android.webkit.WebSettings;
+
+          public class MainActivity extends Activity {
+              private WebView game;
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+
+                  getWindow().addFlags(
+                      WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                  );
+
+                  game = new WebView(this);
+                  game.setBackgroundColor(0xff101820);
+
+                  WebSettings settings = game.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setAllowFileAccess(true);
+                  settings.setAllowContentAccess(false);
+                  settings.setBlockNetworkLoads(true);
+
+                  game.setLongClickable(false);
+                  game.setHapticFeedbackEnabled(false);
+
+                  setContentView(game);
+                  fullscreen();
+
+                  game.loadUrl("file:///android_asset/index.html");
+              }
+
+              private void fullscreen() {
+                  getWindow().getDecorView().setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_FULLSCREEN |
+                      View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
+                      View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
+                      View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION |
+                      View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                  );
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean focus) {
+                  super.onWindowFocusChanged(focus);
+                  if (focus) fullscreen();
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  game.onPause();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  game.onResume();
+                  fullscreen();
+              }
+
+              @Override
+              protected void onDestroy() {
+                  game.destroy();
+                  super.onDestroy();
+              }
+          }
+          EOF
+
+      - name: Create game
+        run: |
+          cat > assets/index.html <<'EOF'
+          <!DOCTYPE html>
+          <html lang="ru">
+          <head>
+          <meta charset="UTF-8">
+          <meta name="viewport"
+                content="width=device-width, initial-scale=1,
+                maximum-scale=1, user-scalable=no">
+          <style>
+          * {
+            box-sizing:border-box;
+            touch-action:none;
+            user-select:none;
+            -webkit-user-select:none;
+            -webkit-tap-highlight-color:transparent;
+          }
+
+          body {
+            margin:0;
+            overflow:hidden;
+            background:#101923;
+            color:white;
+            font-family:Arial,sans-serif;
+          }
+
+          canvas {
+            display:block;
+            position:fixed;
+            inset:0;
+          }
+
+          #hud {
+            position:fixed;
+            top:12px;
+            left:16px;
+            background:#101820bb;
+            border-left:4px solid #ffb52b;
+            padding:10px 16px;
+            border-radius:5px;
+            font-size:13px;
+            pointer-events:none;
+          }
+
+          #title {
+            font-weight:900;
+            font-size:18px;
+            color:#ffb52b;
+            letter-spacing:2px;
+          }
+
+          #cross {
+            position:fixed;
+            left:50%;
+            top:50%;
+            transform:translate(-50%,-50%);
+            font-size:27px;
+            text-shadow:0 0 4px black;
+            pointer-events:none;
+          }
+
+          #joy {
+            position:fixed;
+            bottom:30px;
+            left:35px;
+            width:120px;
+            height:120px;
+            border-radius:50%;
+            border:2px solid #ffffff77;
+            background:#14233166;
+          }
+
+          #stick {
+            position:absolute;
+            left:35px;
+            top:35px;
+            width:46px;
+            height:46px;
+            background:#ffffff99;
+            border-radius:50%;
+            pointer-events:none;
+          }
+
+          button {
+            color:white;
+            background:#152534cc;
+            border:2px solid #ffffff55;
+            border-radius:12px;
+            font-weight:bold;
+            font-size:14px;
+            padding:12px;
+          }
+
+          button:active {
+            background:#e98c15;
+          }
+
+          #fire {
+            position:fixed;
+            bottom:34px;
+            right:30px;
+            width:100px;
+            height:100px;
+            border-radius:50%;
+            background:#d56b21cc;
+            font-size:17px;
+          }
+
+          #jump {
+            position:fixed;
+            right:145px;
+            bottom:40px;
+            width:63px;
+            height:63px;
+            border-radius:50%;
+            font-size:28px;
+          }
+
+          #tools {
+            position:fixed;
+            bottom:12px;
+            left:50%;
+            transform:translateX(-50%);
+            display:flex;
+            gap:5px;
+          }
+
+          #tools button {
+            min-width:65px;
+            font-size:12px;
+            padding:9px;
+          }
+
+          .active {
+            border-color:#ffb52b;
+            background:#a86513dd;
+          }
+
+          #reset {
+            position:fixed;
+            right:16px;
+            top:12px;
+          }
+
+          #flash {
+            position:fixed;
+            inset:0;
+            background:#ffbb55;
+            opacity:0;
+            pointer-events:none;
+          }
+
+          #menu {
+            position:fixed;
+            inset:0;
+            background:linear-gradient(
+              110deg,#0c1828ed,#14263899
+            );
+            display:flex;
+            align-items:center;
+            justify-content:center;
+            flex-direction:column;
+            z-index:10;
+          }
+
+          #menu h1 {
+            margin:0;
+            color:#ffb52b;
+            font-size:clamp(34px,8vw,78px);
+            font-weight:900;
+            text-shadow:4px 5px #68360b;
+          }
+
+          #menu p {
+            color:#d0deed;
+            font-size:14px;
+          }
+
+          #play {
+            font-size:21px;
+            background:#ed931c;
+            color:#151515;
+            padding:15px 55px;
+            border:0;
+          }
+
+          #notice {
+            position:fixed;
+            top:18%;
+            left:50%;
+            transform:translateX(-50%);
+            color:#fff;
+            font-size:15px;
+            font-weight:bold;
+            text-shadow:1px 2px 4px #000;
+            pointer-events:none;
+          }
+
+          @media(max-width:740px) {
+            #joy {
+              transform:scale(.83);
+              transform-origin:bottom left;
+              left:18px;
+              bottom:18px;
+            }
+
+            #fire {
+              width:78px;
+              height:78px;
+              right:14px;
+              bottom:22px;
+              font-size:14px;
+            }
+
+            #jump {
+              right:100px;
+              bottom:25px;
+              width:52px;
+              height:52px;
+            }
+
+            #tools button {
+              min-width:50px;
+              font-size:10px;
+              padding:7px;
+            }
+          }
+          </style>
+          </head>
+
+          <body>
+          <div id="hud">
+            <div id="title">VOXEL BREAK</div>
+            <div id="score">Разрушено: 0</div>
+            <div id="fps">FPS: --</div>
+          </div>
+
+          <div id="cross">+</div>
+          <div id="notice"></div>
+
+          <div id="joy">
+            <div id="stick"></div>
+          </div>
+
+          <button id="fire">УДАР</button>
+          <button id="jump">↑</button>
+          <button id="reset">↻ Карта</button>
+
+          <div id="tools">
+            <button id="t0" class="active">🔨<br>Кувалда</button>
+            <button id="t1">🔫<br>Дробовик</button>
+            <button id="t2">💣<br>Взрыв</button>
+          </div>
+
+          <div id="flash"></div>
+
+          <div id="menu">
+            <h1>VOXEL BREAK</h1>
+            <p>СИМУЛЯТОР РАЗРУШЕНИЙ • MOBILE 0.1</p>
+            <button id="play">ИГРАТЬ</button>
+            <p>Карта: Солнечный пригород</p>
+          </div>
+
+          <script src="three.min.js"></script>
+          <script>
+          const $ = id => document.getElementById(id);
+
+          const scene = new THREE.Scene();
+
+          scene.background = new THREE.Color(0x91c9ef);
+          scene.fog = new THREE.Fog(0x91c9ef,35,85);
+
+          const camera = new THREE.PerspectiveCamera(
+            73,innerWidth/innerHeight,0.05,110
+          );
+
+          camera.rotation.order = "YXZ";
+          scene.add(camera);
+
+          const renderer = new THREE.WebGLRenderer({
+            antialias:false,
+            powerPreference:"high-performance"
+          });
+
+          renderer.setPixelRatio(
+            Math.min(devicePixelRatio,1.15)
+          );
+
+          renderer.setSize(innerWidth,innerHeight);
+          document.body.prepend(renderer.domElement);
+
+          const sun = new THREE.DirectionalLight(
+            0xfff0d5,2.1
+          );
+
+          sun.position.set(18,32,14);
+          scene.add(sun);
+
+          scene.add(new THREE.HemisphereLight(
+            0xddeeff,0x9a8261,1.75
+          ));
+
+          const cube = new THREE.BoxGeometry(1,1,1);
+
+          const capacity = 16000;
+
+          const blocks = new THREE.InstancedMesh(
+            cube,
+            new THREE.MeshLambertMaterial(),
+            capacity
+          );
+
+          blocks.count = 0;
+          blocks.frustumCulled = false;
+          blocks.instanceMatrix.setUsage(
+            THREE.DynamicDrawUsage
+          );
+
+          scene.add(blocks);
+
+          const cells = [];
+          const grid = new Map();
+          const matrix = new THREE.Matrix4();
+          const tempColor = new THREE.Color();
+
+          const colors = {
+            brick:0xbd664d,
+            stone:0x929698,
+            wood:0x92552b,
+            roof:0x495464,
+            glass:0x68c9ed,
+            leaf:0x468c3b,
+            yellow:0xd3a44c,
+            metal:0x677485,
+            white:0xe2d8bd,
+            barrel:0xc93727
+          };
+
+          const strength = {
+            brick:2,
+            stone:3,
+            wood:1,
+            roof:2,
+            glass:1,
+            leaf:1,
+            yellow:2,
+            metal:4,
+            white:2,
+            barrel:1
+          };
+
+          function key(x,y,z) {
+            return x+","+y+","+z;
+          }
+
+          function add(x,y,z,type) {
+            const k = key(x,y,z);
+
+            if(grid.has(k) || cells.length>=capacity)
+              return;
+
+            const c = {
+              x,y,z,type,
+              hp:strength[type],
+              index:cells.length
+            };
+
+            grid.set(k,c);
+            cells.push(c);
+
+            matrix.makeTranslation(x,y+.5,z);
+            blocks.setMatrixAt(c.index,matrix);
+
+            tempColor.setHex(colors[type]);
+            tempColor.multiplyScalar(.83+Math.random()*.26);
+            blocks.setColorAt(c.index,tempColor);
+
+            blocks.count=cells.length;
+          }
+
+          function refresh() {
+            blocks.instanceMatrix.needsUpdate=true;
+            if(blocks.instanceColor)
+              blocks.instanceColor.needsUpdate=true;
+
+            blocks.computeBoundingSphere();
+          }
+
+          function scenery(x,y,z,w,h,d,color) {
+            const obj = new THREE.Mesh(
+              cube,
+              new THREE.MeshLambertMaterial({color})
+            );
+
+            obj.position.set(x,y,z);
+            obj.scale.set(w,h,d);
+            scene.add(obj);
+            return obj;
+          }
+
+          scenery(0,-.55,0,120,1,120,0x719c4b);
+          scenery(0,-.035,0,10,.05,100,0x51595f);
+
+          for(let z=-46;z<=46;z+=6)
+            scenery(0,-.004,z,.18,.02,3,0xe8e2c4);
+
+          function house(cx,cz,w,d,h,wall,roof) {
+            for(let x=0;x<w;x++) {
+              for(let z=0;z<d;z++) {
+                const X=cx+x;
+                const Z=cz+z;
+
+                const edge =
+                  x===0 || x===w-1 ||
+                  z===0 || z===d-1;
+
+                if(edge) {
+                  for(let y=0;y<h;y++) {
+                    const door =
+                      z===d-1 &&
+                      Math.abs(x-Math.floor(w/2))<=1 &&
+                      y<3;
+
+                    if(door) continue;
+
+                    const window =
+                      y%5>=1 && y%5<=2 &&
+                      ((z===0 || z===d-1) &&
+                      (x===2 || x===3 || x===w-3) ||
+                      (x===0 || x===w-1) &&
+                      (z===2 || z===3));
+
+                    add(X,y,Z,window?"glass":wall);
+                  }
+                }
+
+                if(h>=8 && x>0 && z>0 &&
+                   x<w-1 && z<d-1 && x>2)
+                  add(X,4,Z,"wood");
+
+                add(X,h,Z,roof);
+              }
+            }
+
+            for(let x=0;x<w;x++) {
+              add(cx+x,h+1,cz,"roof");
+              add(cx+x,h+1,cz+d-1,"roof");
+            }
+          }
+
+          function tree(x,z) {
+            for(let y=0;y<5;y++) add(x,y,z,"wood");
+
+            for(let a=-2;a<=2;a++)
+              for(let b=-2;b<=2;b++)
+                for(let y=4;y<=6;y++)
+                  if(a*a+b*b+(y-5)*(y-5)<6)
+                    add(x+a,y,z+b,"leaf");
+          }
+
+          function barrel(x,z) {
+            add(x,0,z,"barrel");
+            add(x,1,z,"barrel");
+          }
+
+          function buildMap() {
+            house(-18,-10,12,10,5,"brick","roof");
+            house(7,-12,11,11,9,"white","wood");
+            house(-23,-30,15,12,7,"metal","stone");
+            house(8,-32,17,12,6,"yellow","roof");
+            house(-17,9,10,9,5,"wood","roof");
+            house(8,9,12,10,5,"stone","roof");
+
+            tree(-6,6);
+            tree(6,5);
+            tree(-21,3);
+            tree(23,2);
+            tree(-7,-17);
+            tree(27,-8);
+            tree(-26,-15);
+
+            barrel(-8,-1);
+            barrel(-9,-1);
+            barrel(8,-2);
+            barrel(6,-10);
+
+            for(let i=0;i<10;i++) {
+              add(-20+i,0,5,"wood");
+              add(-20+i,1,5,"wood");
+            }
+
+            refresh();
+          }
+
+          const debris=[];
+          const debrisMaterials={};
+
+          for(const type in colors) {
+            debrisMaterials[type] =
+              new THREE.MeshLambertMaterial({
+                color:colors[type]
+              });
+          }
+
+          function fragment(c,power) {
+            if(debris.length>=105) return;
+
+            const m = new THREE.Mesh(
+              cube,debrisMaterials[c.type]
+            );
+
+            m.position.set(c.x,c.y+.5,c.z);
+
+            const size=.18+Math.random()*.42;
+            m.scale.setScalar(size);
+
+            scene.add(m);
+
+            debris.push({
+              mesh:m,
+              v:new THREE.Vector3(
+                (Math.random()-.5)*power,
+                Math.random()*power*.9+1,
+                (Math.random()-.5)*power
+              ),
+              life:1.3+Math.random()*1.8
+            });
+          }
+
+          let destroyed=0;
+
+          function remove(c,power=4) {
+            if(!c || !grid.has(key(c.x,c.y,c.z)))
+              return;
+
+            fragment(c,power);
+
+            const idx=c.index;
+            const last=cells.pop();
+
+            grid.delete(key(c.x,c.y,c.z));
+
+            if(last!==c) {
+              cells[idx]=last;
+              last.index=idx;
+
+              blocks.getMatrixAt(cells.length,matrix);
+              blocks.setMatrixAt(idx,matrix);
+
+              blocks.getColorAt(cells.length,tempColor);
+              blocks.setColorAt(idx,tempColor);
+            }
+
+            blocks.count=cells.length;
+            destroyed++;
+
+            $("score").textContent=
+              "Разрушено: "+destroyed;
+          }
+
+          const directions=[
+            [1,0,0],[-1,0,0],
+            [0,1,0],[0,-1,0],
+            [0,0,1],[0,0,-1]
+          ];
+
+          let collapseTimer=0;
+
+          function collapse() {
+            const stable=new Set();
+            const queue=[];
+
+            for(const c of cells) {
+              if(c.y===0) {
+                stable.add(c);
+                queue.push(c);
+              }
+            }
+
+            for(let i=0;i<queue.length;i++) {
+              const c=queue[i];
+
+              for(const d of directions) {
+                const n=grid.get(key(
+                  c.x+d[0],
+                  c.y+d[1],
+                  c.z+d[2]
+                ));
+
+                if(n && !stable.has(n)) {
+                  stable.add(n);
+                  queue.push(n);
+                }
+              }
+            }
+
+            const falling=cells.filter(c=>!stable.has(c));
+
+            for(const c of falling) remove(c,3);
+
+            if(falling.length>10)
+              notify("ОБРУШЕНИЕ! +"+falling.length);
+
+            refresh();
+          }
+
+          let audio=null;
+
+          function sound(freq,duration,volume) {
+            if(!audio) return;
+
+            const osc=audio.createOscillator();
+            const gain=audio.createGain();
+
+            osc.type="sawtooth";
+            osc.frequency.setValueAtTime(
+              freq,audio.currentTime
